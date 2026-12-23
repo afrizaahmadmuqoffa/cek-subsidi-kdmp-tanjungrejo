@@ -2,6 +2,7 @@
 
 import {
   KeyRound,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -17,13 +18,13 @@ import { toast } from "sonner";
 import { setUserActiveAction } from "@/app/actions/user.actions";
 import { ResetPasswordDialog } from "@/components/pengguna/reset-password-dialog";
 import { UserFormDialog } from "@/components/pengguna/user-form-dialog";
+import { PenggunaResultsSkeleton } from "@/components/shared/data-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeading } from "@/components/shared/page-heading";
 import { Pagination } from "@/components/shared/pagination";
 import { RoleBadge, UserActiveBadge } from "@/components/shared/status-badges";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -49,6 +50,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useQueryNavigation } from "@/hooks/use-query-navigation";
 import { ROLE_LABEL } from "@/lib/labels";
 import { LIMITS, validateUserDeactivation } from "@/lib/rules";
 import type { Role, SessionUser, User } from "@/lib/types";
@@ -82,20 +85,25 @@ export function PenggunaClient({
   allUsers: User[];
 }) {
   const router = useRouter();
+  const { isPending, pendingSource, navigate: navigateQuery } = useQueryNavigation();
   const [input, setInput] = useState(search);
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
   const [editing, setEditing] = useState<User | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [toggleTarget, setToggleTarget] = useState<User | null>(null);
+  const [togglePending, setTogglePending] = useState(false);
   const timerRef = useRef<number | null>(null);
 
-  function navigate(next: {
-    search?: string;
-    role?: RoleFilter;
-    status?: StatusFilter;
-    page?: number;
-  }) {
+  function navigate(
+    next: {
+      search?: string;
+      role?: RoleFilter;
+      status?: StatusFilter;
+      page?: number;
+    },
+    source = "filter",
+  ) {
     const s = next.search ?? input;
     const r = next.role ?? roleFilter;
     const st = next.status ?? statusFilter;
@@ -106,20 +114,27 @@ export function PenggunaClient({
     if (st !== "ALL") params.set("status", st);
     if (p > 1) params.set("page", String(p));
     const query = params.toString();
-    router.replace(query ? `/pengguna?${query}` : "/pengguna");
+    navigateQuery(query ? `/pengguna?${query}` : "/pengguna", source);
   }
 
   function handleSearch(value: string) {
     setInput(value);
     if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => navigate({ search: value, page: 1 }), 300);
+    timerRef.current = window.setTimeout(() => navigate({ search: value, page: 1 }, "search"), 300);
   }
 
   function resetFilters() {
     if (timerRef.current) window.clearTimeout(timerRef.current);
     setInput("");
-    navigate({ search: "", role: "ALL", status: "ALL", page: 1 });
+    navigate({ search: "", role: "ALL", status: "ALL", page: 1 }, "reset");
   }
+
+  const pendingReset = isPending && pendingSource === "reset";
+  const paginationPending: "prev" | "next" | "all" | null = !isPending
+    ? null
+    : pendingSource === "prev" || pendingSource === "next"
+      ? pendingSource
+      : "all";
 
   function openCreate() {
     setFormMode("create");
@@ -149,9 +164,10 @@ export function PenggunaClient({
   }
 
   async function handleToggleConfirm() {
-    if (!toggleTarget) return;
+    if (!toggleTarget || togglePending) return;
     const target = toggleTarget;
     const nextActive = !target.is_active;
+    setTogglePending(true);
     try {
       const result = await setUserActiveAction(target.id, nextActive);
       if (!result.ok) {
@@ -163,9 +179,12 @@ export function PenggunaClient({
           ? `Akun @${target.username} diaktifkan kembali.`
           : `Akun @${target.username} dinonaktifkan dan tidak dapat masuk lagi.`,
       );
+      setToggleTarget(null);
       router.refresh();
     } catch {
       toast.error("Koneksi terputus saat mengubah status akun. Coba lagi.");
+    } finally {
+      setTogglePending(false);
     }
   }
 
@@ -199,10 +218,15 @@ export function PenggunaClient({
             variant="ghost"
             size="sm"
             onClick={resetFilters}
-            disabled={!hasActiveFilters}
+            disabled={!hasActiveFilters || pendingReset}
+            aria-busy={pendingReset}
             className="h-9 text-muted-foreground"
           >
-            <RotateCcw aria-hidden="true" />
+            {pendingReset ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <RotateCcw aria-hidden="true" />
+            )}
             Reset Filter
           </Button>
         </div>
@@ -265,12 +289,18 @@ export function PenggunaClient({
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <h2 className="text-sm font-semibold">Daftar pengguna</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {total} dari {totalAll} pengguna
-          </p>
+          {isPending ? (
+            <Skeleton className="h-3 w-28" />
+          ) : (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {total} dari {totalAll} pengguna
+            </p>
+          )}
         </div>
 
-        {rows.length === 0 ? (
+        {isPending ? (
+          <PenggunaResultsSkeleton />
+        ) : rows.length === 0 ? (
           <div className="p-4 sm:p-6">
             {totalAll === 0 ? (
               <EmptyState
@@ -384,16 +414,21 @@ export function PenggunaClient({
                 </li>
               ))}
             </ul>
-
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={total}
-              onPageChange={(next) => navigate({ page: next })}
-              itemLabel="pengguna"
-            />
           </>
         )}
+
+        {rows.length > 0 ? (
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={(next) =>
+              navigate({ page: next }, next < page ? "prev" : "next")
+            }
+            itemLabel="pengguna"
+            pending={paginationPending}
+          />
+        ) : null}
       </div>
 
       {formOpen ? (
@@ -409,7 +444,7 @@ export function PenggunaClient({
       <AlertDialog
         open={toggleTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setToggleTarget(null);
+          if (!open && !togglePending) setToggleTarget(null);
         }}
       >
         <AlertDialogContent>
@@ -426,23 +461,34 @@ export function PenggunaClient({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Batal</AlertDialogCancel>
-            <AlertDialogAction
+            <AlertDialogCancel disabled={togglePending}>Batal</AlertDialogCancel>
+            <Button
+              type="button"
               variant={toggleTarget?.is_active ? "destructive" : "default"}
               className={
                 toggleTarget?.is_active
                   ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   : undefined
               }
+              disabled={togglePending}
+              aria-busy={togglePending}
               onClick={() => void handleToggleConfirm()}
             >
-              {toggleTarget?.is_active ? (
+              {togglePending ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : toggleTarget?.is_active ? (
                 <PowerOff aria-hidden="true" />
               ) : (
                 <Power aria-hidden="true" />
               )}
-              {toggleTarget?.is_active ? "Nonaktifkan Akun" : "Aktifkan Akun"}
-            </AlertDialogAction>
+              {togglePending
+                ? toggleTarget?.is_active
+                  ? "Menonaktifkan…"
+                  : "Mengaktifkan…"
+                : toggleTarget?.is_active
+                  ? "Nonaktifkan Akun"
+                  : "Aktifkan Akun"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -13,9 +13,12 @@ import {
   UsersRound,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import {
+  LaporanResultsSkeleton,
+  LaporanSummarySkeleton,
+} from "@/components/shared/data-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeading } from "@/components/shared/page-heading";
 import { Pagination } from "@/components/shared/pagination";
@@ -30,6 +33,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useQueryNavigation } from "@/hooks/use-query-navigation";
 import { downloadReport, type ExportFormat } from "@/lib/export/download";
 import { ROLE_LABEL } from "@/lib/labels";
 import { formatNik } from "@/lib/nik";
@@ -82,10 +87,13 @@ export function LaporanClient({
   hasAnyTransactions: boolean;
   preset: Preset;
 }) {
-  const router = useRouter();
+  const { isPending, pendingSource, navigate: navigateQuery } = useQueryNavigation();
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
 
-  function navigate(next: Partial<ReportFilters> & { page?: number; preset?: Preset }) {
+  function navigate(
+    next: Partial<ReportFilters> & { page?: number; preset?: Preset },
+    source = "filter",
+  ) {
     const merged = { ...filters, ...next };
     const params = new URLSearchParams();
     params.set("start", merged.start);
@@ -96,15 +104,28 @@ export function LaporanClient({
     const p = next.page ?? 1;
     if (p > 1) params.set("page", String(p));
     if (next.preset && next.preset !== "custom") params.set("preset", next.preset);
-    router.replace(`/laporan?${params.toString()}`);
+    navigateQuery(`/laporan?${params.toString()}`, source);
   }
 
   function applyPreset(next: Exclude<Preset, "custom">) {
-    navigate({ ...presetRange(next, new Date()), page: 1, preset: next });
+    navigate(
+      { ...presetRange(next, new Date()), page: 1, preset: next },
+      `preset-${next}`,
+    );
   }
 
+  const pendingPreset =
+    isPending && pendingSource && pendingSource.startsWith("preset-")
+      ? pendingSource.slice("preset-".length)
+      : null;
+  const paginationPending: "prev" | "next" | "all" | null = !isPending
+    ? null
+    : pendingSource === "prev" || pendingSource === "next"
+      ? pendingSource
+      : "all";
+
   async function handleExport(format: ExportFormat) {
-    if (exporting || !valid || totalRows === 0) return;
+    if (exporting || isPending || !valid || totalRows === 0) return;
     setExporting(format);
     const result = await downloadReport(format, filters);
     setExporting(null);
@@ -124,7 +145,7 @@ export function LaporanClient({
     />
   );
 
-  const exportDisabled = exporting !== null || !valid || totalRows === 0;
+  const exportDisabled = exporting !== null || isPending || !valid || totalRows === 0;
   const currentPreset = preset !== "custom" ? preset : null;
 
   return (
@@ -150,6 +171,7 @@ export function LaporanClient({
                 variant="outline"
                 className="h-11 sm:h-10"
                 disabled={exportDisabled}
+                aria-busy={exporting === "csv"}
                 onClick={() => void handleExport("csv")}
               >
                 {exporting === "csv" ? (
@@ -163,6 +185,7 @@ export function LaporanClient({
                 type="button"
                 className="h-11 sm:h-10"
                 disabled={exportDisabled}
+                aria-busy={exporting === "xlsx"}
                 onClick={() => void handleExport("xlsx")}
               >
                 {exporting === "xlsx" ? (
@@ -185,13 +208,28 @@ export function LaporanClient({
 
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4">
           <span className="mr-1 text-xs font-medium text-muted-foreground">Periode cepat:</span>
-          <PresetButton active={currentPreset === "today"} onClick={() => applyPreset("today")}>
+          <PresetButton
+            active={currentPreset === "today"}
+            pending={pendingPreset === "today"}
+            disabled={isPending}
+            onClick={() => applyPreset("today")}
+          >
             Hari Ini
           </PresetButton>
-          <PresetButton active={currentPreset === "week"} onClick={() => applyPreset("week")}>
+          <PresetButton
+            active={currentPreset === "week"}
+            pending={pendingPreset === "week"}
+            disabled={isPending}
+            onClick={() => applyPreset("week")}
+          >
             Minggu Ini
           </PresetButton>
-          <PresetButton active={currentPreset === "month"} onClick={() => applyPreset("month")}>
+          <PresetButton
+            active={currentPreset === "month"}
+            pending={pendingPreset === "month"}
+            disabled={isPending}
+            onClick={() => applyPreset("month")}
+          >
             Bulan Ini
           </PresetButton>
           {preset === "custom" ? (
@@ -318,36 +356,40 @@ export function LaporanClient({
         </p>
       </section>
 
-      <section aria-label="Ringkasan laporan" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          icon={<CheckCircle2 className="size-[18px]" aria-hidden="true" />}
-          tone="bg-success-bg text-success"
-          label="Transaksi Aktif"
-          value={summary.activeTransactions}
-          hint="Transaksi berstatus ACTIVE sesuai filter."
-        />
-        <SummaryCard
-          icon={<Ban className="size-[18px]" aria-hidden="true" />}
-          tone="bg-danger-bg text-danger"
-          label="Transaksi Void"
-          value={summary.voidedTransactions}
-          hint="Tidak dihitung ke total unit dan warga unik."
-        />
-        <SummaryCard
-          icon={<Package className="size-[18px]" aria-hidden="true" />}
-          tone="bg-primary/10 text-primary"
-          label="Unit Tersalurkan"
-          value={summary.activeUnits}
-          hint="Jumlah kuantitas dari transaksi aktif."
-        />
-        <SummaryCard
-          icon={<UsersRound className="size-[18px]" aria-hidden="true" />}
-          tone="bg-warning-bg text-warning"
-          label="Warga Unik"
-          value={summary.uniqueCitizens}
-          hint="Warga berbeda dengan transaksi aktif."
-        />
-      </section>
+      {isPending ? (
+        <LaporanSummarySkeleton />
+      ) : (
+        <section aria-label="Ringkasan laporan" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <SummaryCard
+            icon={<CheckCircle2 className="size-[18px]" aria-hidden="true" />}
+            tone="bg-success-bg text-success"
+            label="Transaksi Aktif"
+            value={summary.activeTransactions}
+            hint="Transaksi berstatus ACTIVE sesuai filter."
+          />
+          <SummaryCard
+            icon={<Ban className="size-[18px]" aria-hidden="true" />}
+            tone="bg-danger-bg text-danger"
+            label="Transaksi Void"
+            value={summary.voidedTransactions}
+            hint="Tidak dihitung ke total unit dan warga unik."
+          />
+          <SummaryCard
+            icon={<Package className="size-[18px]" aria-hidden="true" />}
+            tone="bg-primary/10 text-primary"
+            label="Unit Tersalurkan"
+            value={summary.activeUnits}
+            hint="Jumlah kuantitas dari transaksi aktif."
+          />
+          <SummaryCard
+            icon={<UsersRound className="size-[18px]" aria-hidden="true" />}
+            tone="bg-warning-bg text-warning"
+            label="Warga Unik"
+            value={summary.uniqueCitizens}
+            hint="Warga berbeda dengan transaksi aktif."
+          />
+        </section>
+      )}
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
@@ -357,12 +399,18 @@ export function LaporanClient({
               Satu baris mewakili satu item produk dalam transaksi.
             </p>
           </div>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {totalRows} baris sesuai filter
-          </p>
+          {isPending ? (
+            <Skeleton className="h-3 w-28" />
+          ) : (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {totalRows} baris sesuai filter
+            </p>
+          )}
         </div>
 
-        {rows.length === 0 ? (
+        {isPending ? (
+          <LaporanResultsSkeleton />
+        ) : rows.length === 0 ? (
           <div className="p-4 sm:p-6">
             {!valid ? (
               <EmptyState
@@ -494,16 +542,21 @@ export function LaporanClient({
                 </li>
               ))}
             </ul>
-
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={totalRows}
-              onPageChange={(next) => navigate({ page: next })}
-              itemLabel="baris"
-            />
           </>
         )}
+
+        {rows.length > 0 ? (
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={totalRows}
+            onPageChange={(next) =>
+              navigate({ page: next }, next < page ? "prev" : "next")
+            }
+            itemLabel="baris"
+            pending={paginationPending}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -511,10 +564,14 @@ export function LaporanClient({
 
 function PresetButton({
   active,
+  pending,
+  disabled,
   onClick,
   children,
 }: {
   active: boolean;
+  pending: boolean;
+  disabled: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -524,6 +581,8 @@ function PresetButton({
       variant="outline"
       size="sm"
       onClick={onClick}
+      disabled={disabled}
+      aria-busy={pending}
       aria-pressed={active}
       className={
         active
@@ -531,6 +590,7 @@ function PresetButton({
           : "h-9"
       }
     >
+      {pending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
       {children}
     </Button>
   );

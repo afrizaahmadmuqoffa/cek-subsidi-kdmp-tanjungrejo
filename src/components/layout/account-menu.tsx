@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, KeyRound, LogOut } from "lucide-react";
+import { ChevronDown, KeyRound, Loader2, LogOut } from "lucide-react";
 import { useState, useTransition } from "react";
 import { logoutAction } from "@/app/actions/auth";
 import { ChangePasswordDialog } from "@/components/layout/change-password-dialog";
@@ -74,14 +74,20 @@ export function AccountMenu({ user }: { user: SessionUser }) {
             variant="destructive"
             className="gap-2 py-2.5"
             disabled={logoutPending}
+            aria-busy={logoutPending}
             onSelect={(event) => {
               event.preventDefault();
-              startLogout(() => {
-                void logoutAction();
+              if (logoutPending) return;
+              startLogout(async () => {
+                await logoutAction();
               });
             }}
           >
-            <LogOut aria-hidden="true" />
+            {logoutPending ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <LogOut aria-hidden="true" />
+            )}
             {logoutPending ? "Keluar…" : "Keluar"}
           </DropdownMenuItem>
         </DropdownMenuContent>

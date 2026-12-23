@@ -347,6 +347,7 @@ export function DashboardClient({
             variant="outline"
             className="h-11 sm:h-10"
             disabled={exporting !== null || quickRowCount === 0}
+            aria-busy={exporting === "csv"}
             onClick={() => void handleExport("csv")}
           >
             {exporting === "csv" ? (
@@ -360,6 +361,7 @@ export function DashboardClient({
             type="button"
             className="h-11 sm:h-10"
             disabled={exporting !== null || quickRowCount === 0}
+            aria-busy={exporting === "xlsx"}
             onClick={() => void handleExport("xlsx")}
           >
             {exporting === "xlsx" ? (

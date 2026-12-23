@@ -1,16 +1,18 @@
 "use client";
 
-import { Pencil, Search, UsersRound, X } from "lucide-react";
+import { Loader2, Pencil, Search, UsersRound, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { EmptyState } from "@/components/shared/empty-state";
+import { WargaResultsSkeleton } from "@/components/shared/data-skeleton";
 import { PageHeading } from "@/components/shared/page-heading";
 import { Pagination } from "@/components/shared/pagination";
 import { EditCitizenNameDialog } from "@/components/warga/edit-citizen-name-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useQueryNavigation } from "@/hooks/use-query-navigation";
 import { formatNik } from "@/lib/nik";
 import type { CitizenListItem } from "@/lib/queries/citizens";
 import { LIMITS } from "@/lib/rules";
@@ -32,24 +34,40 @@ export function WargaClient({
   page: number;
   search: string;
 }) {
-  const router = useRouter();
+  const { isPending, pendingSource, navigate: navigateQuery } = useQueryNavigation();
   const [input, setInput] = useState(search);
   const [editing, setEditing] = useState<Citizen | null>(null);
   const timerRef = useRef<number | null>(null);
 
-  function navigate(nextSearch: string, nextPage: number) {
+  function navigate(nextSearch: string, nextPage: number, source: string) {
     const params = new URLSearchParams();
     if (nextSearch.trim()) params.set("q", nextSearch.trim());
     if (nextPage > 1) params.set("page", String(nextPage));
     const query = params.toString();
-    router.replace(query ? `/warga?${query}` : "/warga");
+    navigateQuery(query ? `/warga?${query}` : "/warga", source);
   }
 
   function handleSearch(value: string) {
     setInput(value);
     if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => navigate(value, 1), 300);
+    timerRef.current = window.setTimeout(() => navigate(value, 1, "search"), 300);
   }
+
+  function clearSearch(source: "clear-input" | "clear-empty") {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    setInput("");
+    navigate("", 1, source);
+  }
+
+  const clearingInput = isPending && pendingSource === "clear-input";
+  const clearingEmpty = isPending && pendingSource === "clear-empty";
+  const hideResults = clearingInput || clearingEmpty;
+  const showResultsSkeleton = isPending && !hideResults;
+  const paginationPending: "prev" | "next" | "all" | null = !isPending
+    ? null
+    : pendingSource === "prev" || pendingSource === "next"
+      ? pendingSource
+      : "all";
 
   const heading = (
     <PageHeading
@@ -81,18 +99,20 @@ export function WargaClient({
               onChange={(event) => handleSearch(event.target.value)}
               className="h-11 pr-11 pl-9 sm:h-10"
             />
-            {input ? (
+            {input || clearingInput ? (
               <button
                 type="button"
-                onClick={() => {
-                  if (timerRef.current) window.clearTimeout(timerRef.current);
-                  setInput("");
-                  navigate("", 1);
-                }}
-                aria-label="Hapus pencarian"
-                className="absolute top-1/2 right-0.5 grid size-10 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+                onClick={() => clearSearch("clear-input")}
+                disabled={clearingInput}
+                aria-busy={clearingInput}
+                aria-label={clearingInput ? "Menghapus pencarian…" : "Hapus pencarian"}
+                className="absolute top-1/2 right-0.5 grid size-10 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60"
               >
-                <X className="size-4" aria-hidden="true" />
+                {clearingInput ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <X className="size-4" aria-hidden="true" />
+                )}
               </button>
             ) : null}
           </div>
@@ -105,12 +125,18 @@ export function WargaClient({
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <h2 className="text-sm font-semibold">Daftar warga terdaftar</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {total} dari {totalAll} warga
-          </p>
+          {showResultsSkeleton ? (
+            <Skeleton className="h-3 w-28" />
+          ) : (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {total} dari {totalAll} warga
+            </p>
+          )}
         </div>
 
-        {rows.length === 0 ? (
+        {showResultsSkeleton ? (
+          <WargaResultsSkeleton />
+        ) : rows.length === 0 ? (
           <div className="p-4 sm:p-6">
             {totalAll === 0 ? (
               <EmptyState
@@ -133,14 +159,16 @@ export function WargaClient({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => {
-                      if (timerRef.current) window.clearTimeout(timerRef.current);
-                      setInput("");
-                      navigate("", 1);
-                    }}
+                    onClick={() => clearSearch("clear-empty")}
+                    disabled={clearingEmpty}
+                    aria-busy={clearingEmpty}
                   >
-                    <X aria-hidden="true" />
-                    Hapus Pencarian
+                    {clearingEmpty ? (
+                      <Loader2 className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <X aria-hidden="true" />
+                    )}
+                    {clearingEmpty ? "Menghapus…" : "Hapus Pencarian"}
                   </Button>
                 }
                 className="border-0 bg-transparent py-8"
@@ -260,16 +288,21 @@ export function WargaClient({
                 </li>
               ))}
             </ul>
-
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={total}
-              onPageChange={(next) => navigate(input, next)}
-              itemLabel="warga"
-            />
           </>
         )}
+
+        {rows.length > 0 ? (
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={(next) =>
+              navigate(input, next, next < page ? "prev" : "next")
+            }
+            itemLabel="warga"
+            pending={paginationPending}
+          />
+        ) : null}
       </div>
 
       <EditCitizenNameDialog

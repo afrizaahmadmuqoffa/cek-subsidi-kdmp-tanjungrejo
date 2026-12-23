@@ -3,6 +3,7 @@
 import {
   Ban,
   Eye,
+  Loader2,
   Package,
   RotateCcw,
   ScrollText,
@@ -11,8 +12,8 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { AuditLogResultsSkeleton } from "@/components/shared/data-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeading } from "@/components/shared/page-heading";
 import { Pagination } from "@/components/shared/pagination";
@@ -36,6 +37,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useQueryNavigation } from "@/hooks/use-query-navigation";
 import { auditSummary } from "@/lib/audit";
 import {
   AUDIT_ACTION_LABEL,
@@ -118,7 +121,7 @@ export function AuditLogClient({
   end: string;
   actorOptions: User[];
 }) {
-  const router = useRouter();
+  const { isPending, pendingSource, navigate: navigateQuery } = useQueryNavigation();
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const userById = useMemo(
@@ -137,13 +140,16 @@ export function AuditLogClient({
     return null;
   }, [start, end]);
 
-  function navigate(next: {
-    category?: CategoryFilter;
-    actorId?: string;
-    start?: string;
-    end?: string;
-    page?: number;
-  }) {
+  function navigate(
+    next: {
+      category?: CategoryFilter;
+      actorId?: string;
+      start?: string;
+      end?: string;
+      page?: number;
+    },
+    source = "filter",
+  ) {
     const c = next.category ?? category;
     const a = next.actorId ?? actorId;
     const s = next.start ?? start;
@@ -156,13 +162,19 @@ export function AuditLogClient({
     if (e) params.set("end", e);
     if (p > 1) params.set("page", String(p));
     const query = params.toString();
-    router.replace(query ? `/audit-log?${query}` : "/audit-log");
+    navigateQuery(query ? `/audit-log?${query}` : "/audit-log", source);
   }
 
   const hasActiveFilters = category !== "ALL" || actorId !== "" || start !== "" || end !== "";
+  const pendingReset = isPending && pendingSource === "reset";
+  const paginationPending: "prev" | "next" | "all" | null = !isPending
+    ? null
+    : pendingSource === "prev" || pendingSource === "next"
+      ? pendingSource
+      : "all";
 
   function resetFilters() {
-    navigate({ category: "ALL", actorId: "", start: "", end: "", page: 1 });
+    navigate({ category: "ALL", actorId: "", start: "", end: "", page: 1 }, "reset");
   }
 
   const headingDescription =
@@ -188,9 +200,14 @@ export function AuditLogClient({
             size="sm"
             className="h-9 text-muted-foreground"
             onClick={resetFilters}
-            disabled={!hasActiveFilters}
+            disabled={!hasActiveFilters || pendingReset}
+            aria-busy={pendingReset}
           >
-            <RotateCcw aria-hidden="true" />
+            {pendingReset ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <RotateCcw aria-hidden="true" />
+            )}
             Reset Filter
           </Button>
         </div>
@@ -277,12 +294,18 @@ export function AuditLogClient({
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <h2 className="text-sm font-semibold">Daftar aktivitas</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {total} aktivitas ditemukan
-          </p>
+          {isPending ? (
+            <Skeleton className="h-3 w-32" />
+          ) : (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {total} aktivitas ditemukan
+            </p>
+          )}
         </div>
 
-        {rows.length === 0 ? (
+        {isPending ? (
+          <AuditLogResultsSkeleton />
+        ) : rows.length === 0 ? (
           <div className="p-4 sm:p-6">
             {totalAll === 0 ? (
               <EmptyState
@@ -302,8 +325,18 @@ export function AuditLogClient({
                 }
                 action={
                   hasActiveFilters ? (
-                    <Button type="button" variant="outline" onClick={resetFilters}>
-                      <RotateCcw aria-hidden="true" />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={resetFilters}
+                      disabled={pendingReset}
+                      aria-busy={pendingReset}
+                    >
+                      {pendingReset ? (
+                        <Loader2 className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RotateCcw aria-hidden="true" />
+                      )}
                       Reset Filter
                     </Button>
                   ) : undefined
@@ -452,16 +485,21 @@ export function AuditLogClient({
                 );
               })}
             </ul>
-
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={total}
-              onPageChange={(next) => navigate({ page: next })}
-              itemLabel="aktivitas"
-            />
           </>
         )}
+
+        {rows.length > 0 ? (
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={(next) =>
+              navigate({ page: next }, next < page ? "prev" : "next")
+            }
+            itemLabel="aktivitas"
+            pending={paginationPending}
+          />
+        ) : null}
       </div>
 
       {detailLog ? (

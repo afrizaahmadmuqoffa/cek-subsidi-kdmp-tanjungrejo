@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Loader2,
   Package,
   Pencil,
   Plus,
@@ -17,7 +18,6 @@ import { PageHeading } from "@/components/shared/page-heading";
 import { UserActiveBadge } from "@/components/shared/status-badges";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -41,6 +41,7 @@ export function ProdukClient({ products }: { products: Product[] }) {
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
   const [editing, setEditing] = useState<Product | null>(null);
   const [toggleTarget, setToggleTarget] = useState<Product | null>(null);
+  const [togglePending, setTogglePending] = useState(false);
 
   const allProducts = useMemo(() => sortProducts(products), [products]);
   const activeCount = allProducts.filter((p) => p.is_active).length;
@@ -65,9 +66,10 @@ export function ProdukClient({ products }: { products: Product[] }) {
   }
 
   async function handleToggleConfirm() {
-    if (!toggleTarget) return;
+    if (!toggleTarget || togglePending) return;
     const target = toggleTarget;
     const nextActive = !target.is_active;
+    setTogglePending(true);
     try {
       const result = await setProductActiveAction(target.id, nextActive);
       if (!result.ok) {
@@ -79,9 +81,12 @@ export function ProdukClient({ products }: { products: Product[] }) {
           ? `Produk ${target.name} diaktifkan kembali dan tampil di Cek Kuota.`
           : `Produk ${target.name} dinonaktifkan. Riwayat dan laporan tetap tersimpan.`,
       );
+      setToggleTarget(null);
       router.refresh();
     } catch {
       toast.error("Koneksi terputus saat mengubah status produk. Coba lagi.");
+    } finally {
+      setTogglePending(false);
     }
   }
 
@@ -343,7 +348,7 @@ export function ProdukClient({ products }: { products: Product[] }) {
       <AlertDialog
         open={toggleTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setToggleTarget(null);
+          if (!open && !togglePending) setToggleTarget(null);
         }}
       >
         <AlertDialogContent>
@@ -360,23 +365,34 @@ export function ProdukClient({ products }: { products: Product[] }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Batal</AlertDialogCancel>
-            <AlertDialogAction
+            <AlertDialogCancel disabled={togglePending}>Batal</AlertDialogCancel>
+            <Button
+              type="button"
               variant={toggleTarget?.is_active ? "destructive" : "default"}
               className={
                 toggleTarget?.is_active
                   ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   : undefined
               }
-              onClick={handleToggleConfirm}
+              disabled={togglePending}
+              aria-busy={togglePending}
+              onClick={() => void handleToggleConfirm()}
             >
-              {toggleTarget?.is_active ? (
+              {togglePending ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : toggleTarget?.is_active ? (
                 <PowerOff aria-hidden="true" />
               ) : (
                 <Power aria-hidden="true" />
               )}
-              {toggleTarget?.is_active ? "Nonaktifkan Produk" : "Aktifkan Produk"}
-            </AlertDialogAction>
+              {togglePending
+                ? toggleTarget?.is_active
+                  ? "Menonaktifkan…"
+                  : "Mengaktifkan…"
+                : toggleTarget?.is_active
+                  ? "Nonaktifkan Produk"
+                  : "Aktifkan Produk"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

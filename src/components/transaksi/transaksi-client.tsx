@@ -5,6 +5,7 @@ import {
   CircleAlert,
   Clock,
   Eye,
+  Loader2,
   Lock,
   ReceiptText,
   RotateCcw,
@@ -12,8 +13,8 @@ import {
   Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
+import { TransaksiResultsSkeleton } from "@/components/shared/data-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeading } from "@/components/shared/page-heading";
 import { Pagination } from "@/components/shared/pagination";
@@ -38,7 +39,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
+import { useQueryNavigation } from "@/hooks/use-query-navigation";
 import { ROLE_LABEL } from "@/lib/labels";
 import type { TransactionFilters } from "@/lib/queries/transactions";
 import { canVoidTransaction, LIMITS } from "@/lib/rules";
@@ -96,7 +99,7 @@ export function TransaksiClient({
   citizenNames: Record<string, string>;
   hasAnyTransactions: boolean;
 }) {
-  const router = useRouter();
+  const { isPending, pendingSource, navigate: navigateQuery } = useQueryNavigation();
   const now = useNow(15_000);
   const [filters, setFilters] = useState<Filters>(() => ({
     search: initialFilters.search ?? "",
@@ -137,8 +140,13 @@ export function TransaksiClient({
   const detailTrx = detailId ? rows.find((t) => t.id === detailId) ?? null : null;
   const voidTarget = voidTargetId ? rows.find((t) => t.id === voidTargetId) ?? null : null;
 
-  function navigate(next: Partial<Filters>, nextPage = 1, debounce = false) {
+  function navigate(
+    next: Partial<Filters>,
+    nextPage = 1,
+    options?: { debounce?: boolean; source?: string },
+  ) {
     const merged = { ...filters, ...next };
+    const source = options?.source ?? "filter";
     const apply = () => {
       const params = new URLSearchParams();
       if (merged.search.trim()) params.set("q", merged.search.trim());
@@ -149,9 +157,9 @@ export function TransaksiClient({
       if (merged.end) params.set("end", merged.end);
       if (nextPage > 1) params.set("page", String(nextPage));
       const query = params.toString();
-      router.replace(query ? `/transaksi?${query}` : "/transaksi");
+      navigateQuery(query ? `/transaksi?${query}` : "/transaksi", source);
     };
-    if (debounce) {
+    if (options?.debounce) {
       if (timerRef.current) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(apply, 300);
     } else {
@@ -162,14 +170,25 @@ export function TransaksiClient({
 
   function updateFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
     setFilters((previous) => ({ ...previous, [key]: value }));
-    navigate({ [key]: value }, 1, key === "search");
+    navigate(
+      { [key]: value },
+      1,
+      { debounce: key === "search", source: key === "search" ? "search" : "filter" },
+    );
   }
 
   function resetFilters() {
     if (timerRef.current) window.clearTimeout(timerRef.current);
     setFilters(EMPTY_FILTERS);
-    router.replace("/transaksi");
+    navigateQuery("/transaksi", "reset");
   }
+
+  const pendingReset = isPending && pendingSource === "reset";
+  const paginationPending: "prev" | "next" | "all" | null = !isPending
+    ? null
+    : pendingSource === "prev" || pendingSource === "next"
+      ? pendingSource
+      : "all";
 
   function openVoid(trx: Transaction) {
     setDetailId(null);
@@ -328,9 +347,14 @@ export function TransaksiClient({
               variant="ghost"
               className="h-11 w-full text-muted-foreground sm:w-auto"
               onClick={resetFilters}
-              disabled={!hasActiveFilters}
+              disabled={!hasActiveFilters || pendingReset}
+              aria-busy={pendingReset}
             >
-              <RotateCcw aria-hidden="true" />
+              {pendingReset ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : (
+                <RotateCcw aria-hidden="true" />
+              )}
               Reset Filter
             </Button>
           </div>
@@ -352,12 +376,18 @@ export function TransaksiClient({
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <h2 className="text-sm font-semibold">Daftar transaksi</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {total} transaksi ditemukan
-          </p>
+          {isPending ? (
+            <Skeleton className="h-3 w-32" />
+          ) : (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {total} transaksi ditemukan
+            </p>
+          )}
         </div>
 
-        {paged.length === 0 ? (
+        {isPending ? (
+          <TransaksiResultsSkeleton />
+        ) : paged.length === 0 ? (
           <div className="p-4 sm:p-6">
             {databaseEmpty ? (
               <EmptyState
@@ -387,8 +417,18 @@ export function TransaksiClient({
                 }
                 action={
                   hasActiveFilters ? (
-                    <Button type="button" variant="outline" onClick={resetFilters}>
-                      <RotateCcw aria-hidden="true" />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={resetFilters}
+                      disabled={pendingReset}
+                      aria-busy={pendingReset}
+                    >
+                      {pendingReset ? (
+                        <Loader2 className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RotateCcw aria-hidden="true" />
+                      )}
                       Reset Filter
                     </Button>
                   ) : undefined
@@ -534,16 +574,23 @@ export function TransaksiClient({
                 );
               })}
             </ul>
-
-            <Pagination
-              page={currentPage}
-              pageSize={PAGE_SIZE}
-              total={total}
-              onPageChange={(next) => navigate({}, next)}
-              itemLabel="transaksi"
-            />
           </>
         )}
+
+        {paged.length > 0 ? (
+          <Pagination
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={(next) =>
+              navigate({}, next, {
+                source: next < currentPage ? "prev" : "next",
+              })
+            }
+            itemLabel="transaksi"
+            pending={paginationPending}
+          />
+        ) : null}
       </div>
 
       {detailTrx ? (
